@@ -1,6 +1,6 @@
 # Umbraco Slack Health Check Notification
 
-A Health Check Slack Notification Method for **Umbraco v17**
+A Health Check Slack Notification Method for **Umbraco v17, v18 & v19**
 
 <img src="https://raw.githubusercontent.com/CrumpledDog/Umbraco-HealthCheckSlackNotificationMethod/develop/v5/src/HealthCheckSlackNotificationMethod/slack-health-check-notification-128.png" width="128" />
 
@@ -50,7 +50,7 @@ Edit `appsettings.json` to add the notification method and enable notifications.
               "Settings": {
                 "botUserOAuthToken": "xxxx-1111111111-11111111111-abcDEFGhIJ67890",
                 "channel": "#test",
-                "username": "Umbraco v17 Health Check Status"
+                "username": "Umbraco Health Check Status"
               }
             }
           }
