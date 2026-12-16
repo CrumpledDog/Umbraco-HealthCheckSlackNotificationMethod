@@ -1,6 +1,6 @@
 # Umbraco Slack Health Check Notification
 
-A Health Check Slack Notification Method for **Umbraco v17**
+A Health Check Slack Notification Method for **Umbraco v17, v18 & v19**
 
 <img src="https://raw.githubusercontent.com/CrumpledDog/Umbraco-HealthCheckSlackNotificationMethod/develop/v5/src/HealthCheckSlackNotificationMethod/slack-health-check-notification-128.png" width="128" />
 
@@ -50,7 +50,7 @@ Edit `appsettings.json` to add the notification method and enable notifications.
               "Settings": {
                 "botUserOAuthToken": "xxxx-1111111111-11111111111-abcDEFGhIJ67890",
                 "channel": "#test",
-                "username": "Umbraco v17 Health Check Status"
+                "username": "Umbraco Health Check Status"
               }
             }
           }
@@ -62,52 +62,10 @@ Edit `appsettings.json` to add the notification method and enable notifications.
 
 ![Example](https://raw.githubusercontent.com/CrumpledDog/Umbraco-HealthCheckSlackNotificationMethod/develop/v5/docs/example.png)
 
-## Branching & Release Strategy
+## Contributing
 
-This project uses [semantic-release](https://semantic-release.gitbook.io/) for automated versioning and publishing based on conventional commits.
+Contributions are welcome, see [CONTRIBUTING.md](CONTRIBUTING.md) for the branching and release strategy and the commit convention.
 
-### Branch Structure
-
-| Branch Pattern | Prerelease Tag | Version Example | Purpose |
-|---------------|----------------|-----------------|---------|
-| `release/v5` | None | `5.1.0` | Stable production releases |
-| `beta/v5` | `beta` | `5.1.0-beta.1` | Beta testing releases |
-| `develop/v5` | `alpha` | `5.1.0-alpha.1` | Integration branch for next release |
-| `feature/v5/**` | `feature.alpha` | `5.1.0-feature.alpha.1` | New features in development |
-| `hotfix/v5/**` | `hotfix.alpha` | `5.1.0-hotfix.alpha.1` | Bug fixes for next release |
-
-### Commit Convention
-
-Use [Conventional Commits](https://www.conventionalcommits.org/) format for all commits:
-
-```
-<type>: <description>
-
-[optional body]
-
-[optional footer]
-```
-
-**Common types:**
-- `feat:` - New feature (triggers **minor** version bump)
-- `fix:` - Bug fix (triggers **patch** version bump)
-- `docs:` - Documentation only changes
-- `refactor:` - Code refactoring without behavior changes
-- `perf:` - Performance improvements
-- `test:` - Adding or updating tests
-- `ci:` - CI/CD pipeline changes
-- `chore:` - Maintenance tasks
-
-**Breaking changes:** Add `BREAKING CHANGE:` in the commit footer or `!` after type (triggers **major** version bump)
-
-**Examples:**
-```bash
-feat: add support for multiple Slack workspaces
-fix: ensure OAuth token is properly validated
-docs: update README with branching strategy
-feat!: change configuration schema (breaking change)
-```
-
-# Credits and references
+## Credits and references
 
 This project uses [SlackNet](https://github.com/soxtoby/SlackNet) which is MIT licensed.
