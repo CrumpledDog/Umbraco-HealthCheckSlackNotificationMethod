@@ -1,8 +1,12 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk.Razor">
     <PropertyGroup>
         <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
         <Nullable>enable</Nullable>
-        <ContentTargetFolders>.</ContentTargetFolders>
+        <!-- Serve wwwroot/umbraco-package.json from App_Plugins so Umbraco discovers the package and its version -->
+        <StaticWebAssetBasePath>App_Plugins/Our.Umbraco.HealthCheckSlackNotificationMethod</StaticWebAssetBasePath>
+        <EnableDefaultContentItems>false</EnableDefaultContentItems>
+        <EnableDefaultNoneItems>false</EnableDefaultNoneItems>
+        <NoWarn>$(NoWarn);NU5118</NoWarn>
         <RootNamespace>Our.Umbraco.HealthCheckSlackNotificationMethod</RootNamespace>
         <!-- Symbol file configuration -->
         <DebugType>portable</DebugType>
@@ -38,6 +42,10 @@
     <!-- Umbraco 17 & 18 run on .NET 10, Umbraco 19 runs on .NET 11 (versions per target in Directory.Packages.props) -->
     <ItemGroup>
         <PackageReference Include="Umbraco.Cms.Core" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <Content Include="wwwroot\**" />
     </ItemGroup>
 
     <ItemGroup>
