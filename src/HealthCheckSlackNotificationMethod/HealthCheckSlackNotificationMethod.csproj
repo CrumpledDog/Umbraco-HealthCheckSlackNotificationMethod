@@ -27,7 +27,7 @@
         <PackageTags>umbraco plugin package slack notifications umbraco-marketplace</PackageTags>
         <Authors>Jeavon Leopold</Authors>
         <RepositoryUrl>https://github.com/CrumpledDog/Umbraco-HealthCheckSlackNotificationMethod</RepositoryUrl>
-        <PackageProjectUrl>https://github.com/CrumpledDog/Umbraco-HealthCheckSlackNotificationMethod</PackageProjectUrl>
+        <PackageProjectUrl>https://www.crumpled-dog.com/products/health-check-slack-notification-method/</PackageProjectUrl>
         <PackageReadmeFile>README.md</PackageReadmeFile>
         <PackageIcon>slack-health-check-notification-128.png</PackageIcon>
         <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
