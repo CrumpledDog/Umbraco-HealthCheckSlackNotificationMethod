@@ -10,7 +10,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageVersion Include="SlackNet" Version="0.19.0" />
-    <PackageVersion Include="Microsoft.SourceLink.GitHub" Version="10.0.103" />
+    <PackageVersion Include="SlackNet" Version="0.20.2" />
+    <PackageVersion Include="Microsoft.SourceLink.GitHub" Version="11.0.101" />
   </ItemGroup>
 </Project>
