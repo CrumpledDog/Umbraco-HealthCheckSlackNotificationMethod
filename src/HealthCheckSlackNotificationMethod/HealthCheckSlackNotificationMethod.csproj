@@ -1,7 +1,12 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk.Razor">
     <PropertyGroup>
-        <TargetFramework>net10.0</TargetFramework>
-        <ContentTargetFolders>.</ContentTargetFolders>
+        <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
+        <Nullable>enable</Nullable>
+        <!-- Serve wwwroot/umbraco-package.json from App_Plugins so Umbraco discovers the package and its version -->
+        <StaticWebAssetBasePath>App_Plugins/Our.Umbraco.HealthCheckSlackNotificationMethod</StaticWebAssetBasePath>
+        <EnableDefaultContentItems>false</EnableDefaultContentItems>
+        <EnableDefaultNoneItems>false</EnableDefaultNoneItems>
+        <NoWarn>$(NoWarn);NU5118</NoWarn>
         <RootNamespace>Our.Umbraco.HealthCheckSlackNotificationMethod</RootNamespace>
         <!-- Symbol file configuration -->
         <DebugType>portable</DebugType>
@@ -30,19 +35,25 @@
     </PropertyGroup>
 
     <ItemGroup>
-        <PackageReference Include="Microsoft.SourceLink.GitHub" Version="10.0.103" PrivateAssets="All" />
-        <PackageReference Include="SlackNet" Version="0.17.10" />
-        <PackageReference Include="Umbraco.Cms.Core" Version="17.0.0" />
+        <PackageReference Include="Microsoft.SourceLink.GitHub" PrivateAssets="All" />
+        <PackageReference Include="SlackNet" />
+    </ItemGroup>
+
+    <!-- Umbraco 17 & 18 run on .NET 10, Umbraco 19 runs on .NET 11 (versions per target in Directory.Packages.props) -->
+    <ItemGroup>
+        <PackageReference Include="Umbraco.Cms.Core" />
     </ItemGroup>
 
     <ItemGroup>
-        <None Include="README.md">
-          <Pack>True</Pack>
-          <PackagePath>\</PackagePath>
-        </None>
+        <Content Include="wwwroot\**" />
+    </ItemGroup>
+
+    <ItemGroup>
         <None Include="slack-health-check-notification-128.png">
           <Pack>True</Pack>
           <PackagePath></PackagePath>
         </None>
     </ItemGroup>
+
+    <Import Project="NuGetReadme.targets" />
 </Project>

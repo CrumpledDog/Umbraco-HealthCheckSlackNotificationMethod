@@ -6,7 +6,10 @@ concurrency:
 
 env:
   PATH_TO_EXTENSION: "src/HealthCheckSlackNotificationMethod"
-  DOTNET_VERSION: '10'
+  # Both SDKs: the package multi-targets net10.0 (Umbraco 17/18) and net11.0 (Umbraco 19)
+  DOTNET_VERSION: |
+    10.0.x
+    11.0.x
 
 on:
   workflow_dispatch:
@@ -16,37 +19,70 @@ on:
         required: false
         type: boolean
         default: false
+      create_github_release:
+        description: 'Create GitHub Release'
+        required: false
+        type: boolean
+        default: true
 
 jobs:
   setup:
     name: Setup
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+      packages: write
     outputs:
       semver: ${{ steps.semantic.outputs.new_release_version }}
       new_release_published: ${{ steps.semantic.outputs.new_release_published }}
+      prerelease_id: ${{ steps.calculate-branch.outputs.prerelease_id }}
 
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
           filter: tree:0
-      
+
       - name: Fetch all tags
         run: git fetch --force --tags
-        
-      - name: Semantic Release
+
+      - name: Calculate Branch Slug
+        id: calculate-branch
+        env:
+          BRANCH_NAME: ${{ github.head_ref || github.ref_name }}
+        run: |
+          if [[ "$BRANCH_NAME" == hotfix/* ]] || [[ "$BRANCH_NAME" == feature/* ]]; then
+            BRANCH_SLUG=$(echo "$BRANCH_NAME" | sed 's/feature\//ft-/g; s/hotfix\//hf-/g; s/\//-/g' | sed 's/[^A-Za-z0-9-]/-/g' | cut -c 1-12 | sed 's/-$//')
+            PRERELEASE_ID="00-${BRANCH_SLUG}"
+            echo "prerelease_id=$PRERELEASE_ID" >> $GITHUB_OUTPUT
+          else
+            echo "prerelease_id=" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Update .releaserc for current branch
+        if: ${{ steps.calculate-branch.outputs.prerelease_id != '' }}
+        env:
+          BRANCH_NAME: ${{ github.head_ref || github.ref_name }}
+          PRERELEASE_ID: ${{ steps.calculate-branch.outputs.prerelease_id }}
+        run: |
+          jq --arg name "$BRANCH_NAME" --arg prerelease "$PRERELEASE_ID" \
+            '.branches += [{"name": $name, "prerelease": $prerelease}]' \
+            .releaserc > .releaserc.tmp && mv .releaserc.tmp .releaserc
+
+      - name: Semantic Release (Dry Run)
         id: semantic
         uses: cycjimmy/semantic-release-action@v6
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          dry_run: false
+          dry_run: true
           extra_plugins: |
             @semantic-release/exec
             @semantic-release/commit-analyzer
             @semantic-release/release-notes-generator
-            @semantic-release/github
-            conventional-changelog-conventionalcommits
+            conventional-changelog-conventionalcommits@^9
 
       - name: Check Release
         run: |
@@ -56,22 +92,13 @@ jobs:
           fi
           echo "Release version: ${{ steps.semantic.outputs.new_release_version }}"
 
-      - name: Echo the version
-        run: |
-          echo "New release version: '${{ steps.semantic.outputs.new_release_version }}'"
-          echo "New release major: '${{ steps.semantic.outputs.new_release_major_version }}'"
-          echo "New release minor: '${{ steps.semantic.outputs.new_release_minor_version }}'"
-          echo "New release patch: '${{ steps.semantic.outputs.new_release_patch_version }}'"
-          echo "Last release version: '${{ steps.semantic.outputs.last_release_version }}'"
-          echo "New release published: '${{ steps.semantic.outputs.new_release_published }}'"
-  
   build:
     name: Build, Test and Package
     runs-on: ubuntu-latest
     needs: setup
-    timeout-minutes: 5
-    env:
-      MYGET_API_KEY: ${{ secrets.MYGET_API_KEY }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
     steps:
     - uses: actions/checkout@v5
       with:
@@ -82,12 +109,12 @@ jobs:
         dotnet-version: ${{ env.DOTNET_VERSION }}
 
     - name: Cache NuGet
-      id: nuget-packages
       uses: actions/cache@v5
       with:
         path: ~/.nuget/packages
-        key: nuget-cache-${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj*') }}
+        key: nuget-cache-${{ runner.os }}-${{ github.ref_name }}-${{ hashFiles('**/*.csproj*', '**/Directory.Packages.props') }}
         restore-keys: |
+          nuget-cache-${{ runner.os }}-${{ github.ref_name }}-
           nuget-cache-${{ runner.os }}-nuget-
 
     - name: Dotnet Format check
@@ -104,102 +131,249 @@ jobs:
       run: dotnet build ${{ github.workspace }}/*.slnx -c Release /maxcpucount:1
 
     - name: Pack NuGet Package
-      working-directory: ${{ env.PATH_TO_EXTENSION }}
-      run: dotnet pack --configuration Release /p:PackageVersion=${{ needs.setup.outputs.semver }} /p:FileVersion=${{ steps.update-version.outputs.file-version }}
-    
-    - name: Install Package Validation Tool
-      if: ${{ needs.setup.outputs.new_release_published == 'true' }}
-      run: dotnet tool install -g dotnet-validate --prerelease
-    
-    - name: Validate NuGet Package
-      if: ${{ needs.setup.outputs.new_release_published == 'true' }}
-      run: dotnet validate package local ${{ env.PATH_TO_EXTENSION }}/bin/Release/Our.Umbraco.HealthCheckSlackNotificationMethod.*.nupkg
-    
-    - name: Generate Release Notes Body
-      if: ${{ needs.setup.outputs.new_release_published == 'true' }}
+      run: dotnet pack ${{ env.PATH_TO_EXTENSION }} --configuration Release -o artifacts/nuget /p:PackageVersion=${{ needs.setup.outputs.semver }} /p:FileVersion=${{ steps.update-version.outputs.file-version }}
+
+    - name: Upload NuGet Packages
+      uses: actions/upload-artifact@v7
+      with:
+        name: nuget-packages
+        path: |
+          artifacts/nuget/*.nupkg
+          artifacts/nuget/*.snupkg
+        retention-days: 1
+
+  publish:
+    name: Publish Packages
+    runs-on: ubuntu-latest
+    needs: [setup, build]
+    timeout-minutes: 5
+    permissions:
+      contents: read     # Required to check out the repo - a job-level permissions block resets every unlisted scope to none
+      id-token: write    # Required for NuGet trusted publishing (OIDC)
+      packages: write    # Required for pushing to GitHub Packages
+    env:
+      MYGET_API_KEY: ${{ secrets.MYGET_API_KEY }}
+    steps:
+    - uses: actions/checkout@v5
+      with:
+        fetch-depth: 0
+
+    - uses: actions/setup-dotnet@v5
+      with:
+        dotnet-version: ${{ env.DOTNET_VERSION }}
+
+    - name: Verify branch has not advanced
       env:
-        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        BRANCH_NAME: ${{ github.ref_name }}
       run: |
-        # Check if publishing to nuget.org (for stable or beta releases)
-        if [[ "${{ github.event.inputs.publish_to_nuget }}" == "true" && ("${{ needs.setup.outputs.semver }}" != *"-"* || "${{ needs.setup.outputs.semver }}" == *"-beta."*) ]]; then
-          cat << 'EOF' > release_body.md
-        ## Installation
-        
-        ```bash
-        dotnet add package Our.Umbraco.HealthCheckSlackNotificationMethod --version ${{ needs.setup.outputs.semver }}
-        ```
-        EOF
-          
-          # Find the previous nuget.org release by looking for releases without "GitHub Packages" in body
-          echo "" >> release_body.md
-          echo "---" >> release_body.md
-          echo "" >> release_body.md
-          
-          # Get the last release that was published to nuget.org
-          LAST_NUGET_TAG=$(gh release list --limit 100 --json tagName,body --jq '.[] | select(.body | contains("## Installation") and (contains("```bash\ndotnet add package Our.Umbraco.HealthCheckSlackNotificationMethod --version") and (contains("GitHub Packages") | not))) | .tagName' | head -n1)
-          
-          if [[ -n "$LAST_NUGET_TAG" ]]; then
-            echo "## What's Changed (since $LAST_NUGET_TAG)" >> release_body.md
-            echo "" >> release_body.md
-            gh api repos/${{ github.repository }}/releases/generate-notes -F tag_name="v${{ needs.setup.outputs.semver }}" -F previous_tag_name="$LAST_NUGET_TAG" --jq .body >> release_body.md
+        git fetch origin "$BRANCH_NAME"
+        REMOTE_SHA=$(git rev-parse "origin/$BRANCH_NAME")
+        if [ "$REMOTE_SHA" != "$GITHUB_SHA" ]; then
+          echo "::error::$BRANCH_NAME has advanced ($GITHUB_SHA -> $REMOTE_SHA) since this run started. Refusing to publish: the packages were built from $GITHUB_SHA. Re-run the workflow on the new commit."
+          exit 1
+        fi
+
+    - name: Download NuGet Packages
+      uses: actions/download-artifact@v8
+      with:
+        name: nuget-packages
+        path: ./nuget-packages
+
+    - name: Install Package Validation Tool
+      run: |
+        dotnet tool install -g dotnet-validate --prerelease
+        echo "$HOME/.dotnet/tools" >> $GITHUB_PATH
+
+    - name: Validate NuGet Packages
+      run: |
+        export PATH="$HOME/.dotnet/tools:$PATH"
+        for pkg in nuget-packages/*.nupkg; do
+          dotnet validate package local "$pkg"
+        done
+
+    # A run that fails after packages were pushed (or a branch that advances during the run) can leave a
+    # version on the feed that was built from a different commit. A retry can compute the same version from a
+    # newer commit, and --skip-duplicate would keep the old packages while semantic-release tags the new commit.
+    # Refuse that: if the version already exists on GitHub Packages it must have been built from this commit.
+    - name: Reject an existing package version built from a different commit
+      env:
+        GITHUB_PACKAGES_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        for pkg in nuget-packages/*.nupkg; do
+          nuspec=$(unzip -p "$pkg" '*.nuspec')
+          id=$(echo "$nuspec" | sed -n 's:.*<id>\(.*\)</id>.*:\1:p' | head -1 | tr '[:upper:]' '[:lower:]')
+          version=$(echo "$nuspec" | sed -n 's:.*<version>\(.*\)</version>.*:\1:p' | head -1 | tr '[:upper:]' '[:lower:]')
+          # -L: for an existing package the GitHub Packages feed answers 302 (a redirect to blob storage), not 200.
+          status=$(curl -sL -o existing.nupkg -w '%{http_code}' -u "USERNAME:$GITHUB_PACKAGES_TOKEN" "https://nuget.pkg.github.com/CrumpledDog/download/$id/$version/$id.$version.nupkg")
+          if [ "$status" = "404" ]; then
+            echo "$id $version is not on GitHub Packages yet"
+          elif [ "$status" = "200" ]; then
+            existing_commit=$(unzip -p existing.nupkg '*.nuspec' | sed -n 's:.*<repository [^>]*commit="\([0-9a-f]*\)".*:\1:p' | head -1)
+            if [ "$existing_commit" != "$GITHUB_SHA" ]; then
+              echo "::error::$id $version is already on GitHub Packages, built from '$existing_commit' rather than $GITHUB_SHA. Refusing to publish and tag a different commit under the same version. Delete that package version (or release a new version) and re-run."
+              exit 1
+            fi
+            echo "$id $version already published from this commit, nothing to reconcile"
           else
-            echo "## What's Changed" >> release_body.md
-            echo "" >> release_body.md
-            gh api repos/${{ github.repository }}/releases/generate-notes -F tag_name="v${{ needs.setup.outputs.semver }}" --jq .body >> release_body.md
+            echo "::error::Could not check whether $id $version exists on GitHub Packages (HTTP $status)"
+            exit 1
           fi
-        else
-          # Not publishing to nuget.org - show alternative sources
-          echo "## Installation" > release_body.md
+          rm -f existing.nupkg
+        done
+
+    - name: Add GitHub Packages Source
+      run: dotnet nuget add source --username USERNAME --password ${{ secrets.GITHUB_TOKEN }} --store-password-in-clear-text --name github "https://nuget.pkg.github.com/CrumpledDog/index.json"
+
+    - name: Push GitHub Packages
+      run: dotnet nuget push "nuget-packages/*.nupkg" --api-key ${{ secrets.GITHUB_TOKEN }} --source "github" --skip-duplicate
+
+    - name: Push MyGet Packages
+      if: env.MYGET_API_KEY != ''
+      run: |
+        dotnet nuget push "nuget-packages/*.nupkg" --api-key ${{ env.MYGET_API_KEY }} --source https://www.myget.org/F/umbraco-packages/api/v2/package --skip-duplicate
+        dotnet nuget push "nuget-packages/*.snupkg" --api-key ${{ env.MYGET_API_KEY }} --source https://www.myget.org/F/umbraco-packages/symbols/api/v2/package --skip-duplicate
+
+    - name: NuGet Trusted Publishing Login
+      if: ${{ github.event.inputs.publish_to_nuget == 'true' && (startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/beta/')) && (!contains(needs.setup.outputs.semver, '-') || contains(needs.setup.outputs.semver, '-beta.')) }}
+      uses: NuGet/login@v1
+      id: nuget-login
+      with:
+        user: ${{ vars.NUGET_TRUSTED_PUBLISHING_USER }}
+
+    - name: Push to Nuget.org
+      if: ${{ github.event.inputs.publish_to_nuget == 'true' && (startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/beta/')) && (!contains(needs.setup.outputs.semver, '-') || contains(needs.setup.outputs.semver, '-beta.')) }}
+      run: |
+        dotnet nuget push "nuget-packages/*.nupkg" --api-key ${{ steps.nuget-login.outputs.NUGET_API_KEY }} --source https://api.nuget.org/v3/index.json --skip-duplicate
+
+    - name: Write Summary
+      run: |
+        echo "## Package Built: v${{ needs.setup.outputs.semver }}" >> $GITHUB_STEP_SUMMARY
+        echo "**Branch:** \`${GITHUB_REF#refs/heads/}\`" >> $GITHUB_STEP_SUMMARY
+
+  release:
+    name: Create Release
+    runs-on: ubuntu-latest
+    needs: [setup, publish]
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    steps:
+    - uses: actions/checkout@v5
+      with:
+        fetch-depth: 0
+        filter: tree:0
+
+    - name: Fetch all tags
+      run: git fetch --force --tags
+
+    # Release exactly the commit that was built and published. If the branch has moved on since this run
+    # started, fail rather than letting semantic-release tag commits that were never built.
+    - name: Verify branch has not advanced
+      env:
+        BRANCH_NAME: ${{ github.ref_name }}
+      run: |
+        git fetch origin "$BRANCH_NAME"
+        REMOTE_SHA=$(git rev-parse "origin/$BRANCH_NAME")
+        if [ "$REMOTE_SHA" != "$GITHUB_SHA" ]; then
+          echo "::error::$BRANCH_NAME has advanced ($GITHUB_SHA -> $REMOTE_SHA) since this run started. Refusing to release: the packages were built from $GITHUB_SHA. Re-run the workflow on the new commit."
+          exit 1
+        fi
+
+    - name: Update .releaserc for current branch
+      if: ${{ needs.setup.outputs.prerelease_id != '' }}
+      env:
+        BRANCH_NAME: ${{ github.head_ref || github.ref_name }}
+        PRERELEASE_ID: ${{ needs.setup.outputs.prerelease_id }}
+      run: |
+        jq --arg name "$BRANCH_NAME" --arg prerelease "$PRERELEASE_ID" \
+          '.branches += [{"name": $name, "prerelease": $prerelease}]' \
+          .releaserc > .releaserc.tmp && mv .releaserc.tmp .releaserc
+
+    - name: Semantic Release
+      id: semantic
+      uses: cycjimmy/semantic-release-action@v6
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      with:
+        dry_run: false
+        extra_plugins: |
+          @semantic-release/exec
+          @semantic-release/commit-analyzer
+          @semantic-release/release-notes-generator
+          conventional-changelog-conventionalcommits@^9
+
+    - name: Generate Release Notes Body
+      if: ${{ steps.semantic.outputs.new_release_published == 'true' && github.event.inputs.create_github_release != 'false' }}
+      env:
+        BRANCH_NAME: ${{ github.head_ref || github.ref_name }}
+        RELEASE_NOTES: ${{ steps.semantic.outputs.new_release_notes }}
+        MYGET_API_KEY: ${{ secrets.MYGET_API_KEY }}
+      run: |
+        if [[ "$BRANCH_NAME" == hotfix/* ]] || [[ "$BRANCH_NAME" == feature/* ]]; then
+          echo "## ⚠️ Test Release from \`$BRANCH_NAME\`" > release_body.md
           echo "" >> release_body.md
-          
-          if [[ -n "${{ env.MYGET_API_KEY }}" ]]; then
-            cat << 'EOF' >> release_body.md
-        ### From MyGet (pre-release)
-        
-        ```bash
-        dotnet add package Our.Umbraco.HealthCheckSlackNotificationMethod --version ${{ needs.setup.outputs.semver }} --source https://www.myget.org/F/umbraco-packages/api/v3/index.json
-        ```
-        
-        EOF
-          fi
-          
-          cat << 'EOF' >> release_body.md
-        ### From GitHub Packages (pre-release)
-        
+          echo "This is a test release for development and testing purposes only." >> release_body.md
+          echo "" >> release_body.md
+          echo "### Installation" >> release_body.md
+          echo "" >> release_body.md
+          cat << 'INNER' >> release_body.md
         ```bash
         dotnet add package Our.Umbraco.HealthCheckSlackNotificationMethod --version ${{ needs.setup.outputs.semver }} --source https://nuget.pkg.github.com/CrumpledDog/index.json
         ```
-        EOF
+        INNER
+        elif [[ "${{ github.event.inputs.publish_to_nuget }}" == "true" && ("${{ needs.setup.outputs.semver }}" != *"-"* || "${{ needs.setup.outputs.semver }}" == *"-beta."*) ]]; then
+          cat << 'INNER' > release_body.md
+        ## Installation
+
+        ```bash
+        dotnet add package Our.Umbraco.HealthCheckSlackNotificationMethod --version ${{ needs.setup.outputs.semver }}
+        ```
+        INNER
+        else
+          echo "## Installation" > release_body.md
+          echo "" >> release_body.md
+
+          if [[ -n "$MYGET_API_KEY" ]]; then
+            cat << 'INNER' >> release_body.md
+        ### From MyGet (pre-release)
+
+        ```bash
+        dotnet add package Our.Umbraco.HealthCheckSlackNotificationMethod --version ${{ needs.setup.outputs.semver }} --source https://www.myget.org/F/umbraco-packages/api/v3/index.json
+        ```
+
+        INNER
+          fi
+
+          cat << 'INNER' >> release_body.md
+        ### From GitHub Packages (pre-release)
+
+        ```bash
+        dotnet add package Our.Umbraco.HealthCheckSlackNotificationMethod --version ${{ needs.setup.outputs.semver }} --source https://nuget.pkg.github.com/CrumpledDog/index.json
+        ```
+        INNER
         fi
-    
+
+        printf '\n%s\n' "$RELEASE_NOTES" | sed '/^#\+ \[/d' >> release_body.md
+
     - name: Create GitHub Release
-      if: ${{ needs.setup.outputs.new_release_published == 'true' }}
+      if: ${{ steps.semantic.outputs.new_release_published == 'true' && github.event.inputs.create_github_release != 'false' }}
       uses: softprops/action-gh-release@v3
       with:
         tag_name: v${{ needs.setup.outputs.semver }}
         name: v${{ needs.setup.outputs.semver }}
-        generate_release_notes: ${{ github.event.inputs.publish_to_nuget != 'true' }}
-        prerelease: ${{ contains(needs.setup.outputs.semver, '-') }}
         body_path: release_body.md
-    
-    - name: Add GitHub Packages Source
-      if: ${{ needs.setup.outputs.new_release_published == 'true' }}
-      run: dotnet nuget add source --username USERNAME --password ${{ secrets.GITHUB_TOKEN }} --store-password-in-clear-text --name github "https://nuget.pkg.github.com/CrumpledDog/index.json"
+        prerelease: ${{ contains(needs.setup.outputs.semver, '-') }}
 
-    - name: Push GitHub NuGet Package
-      if: ${{ needs.setup.outputs.new_release_published == 'true' }}
-      run: dotnet nuget push "${{ env.PATH_TO_EXTENSION }}/bin/Release/Our.Umbraco.HealthCheckSlackNotificationMethod.*.nupkg"  --api-key ${{ secrets.GITHUB_TOKEN }} --source "github" --skip-duplicate
+    - name: Make merge script executable
+      if: ${{ startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/beta/') }}
+      run: chmod +x .github/scripts/merge-to-develop.sh
 
-    - name: Push MyGet Package
-      if: needs.setup.outputs.new_release_published == 'true' && env.MYGET_API_KEY != ''
-      run: dotnet nuget push "${{ env.PATH_TO_EXTENSION }}/bin/Release/Our.Umbraco.HealthCheckSlackNotificationMethod.*.nupkg" --api-key ${{ env.MYGET_API_KEY }} --source https://www.myget.org/F/umbraco-packages/api/v2/package --skip-duplicate
-
-    - name: Push to Nuget.org
-      if: ${{ needs.setup.outputs.new_release_published == 'true' && github.event.inputs.publish_to_nuget == 'true' && (startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/beta/')) && (!contains(needs.setup.outputs.semver, '-') || contains(needs.setup.outputs.semver, '-beta.')) }}
-      run: |
-        dotnet nuget push "${{ env.PATH_TO_EXTENSION }}/bin/Release/Our.Umbraco.HealthCheckSlackNotificationMethod.*.nupkg" --api-key ${{ secrets.NUGET_API_KEY }} --source https://api.nuget.org/v3/index.json --skip-duplicate
-    
     - name: Merge release branch to develop
-      if: ${{ needs.setup.outputs.new_release_published == 'true' && (startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/beta/')) }}
+      if: ${{ startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/beta/') }}
       run: .github/scripts/merge-to-develop.sh "${{ needs.setup.outputs.semver }}"
-      
+
+    - name: Write Summary
+      run: |
+        echo "## Release Published: v${{ needs.setup.outputs.semver }}" >> $GITHUB_STEP_SUMMARY
+        echo "**Tag:** \`v${{ needs.setup.outputs.semver }}\`" >> $GITHUB_STEP_SUMMARY

@@ -10,8 +10,6 @@ using Umbraco.Cms.Core.Configuration.Models;
 using Umbraco.Cms.Core.HealthChecks;
 using Umbraco.Cms.Core.HealthChecks.NotificationMethods;
 using Umbraco.Cms.Core.Services;
-using Umbraco.Extensions;
-
 using SlackNet;
 using SlackNet.WebApi;
 
@@ -22,9 +20,9 @@ namespace Our.Umbraco.HealthCheckSlackNotificationMethod
     [HealthCheckNotificationMethod("slack")]
     public class SlackNotificationMethod : NotificationMethodBase
     {
-        private readonly ILocalizedTextService _textService;
-        private readonly IRuntimeState _runtimeState;
-        private readonly ILogger<SlackNotificationMethod> _logger;
+        private readonly ILocalizedTextService? _textService;
+        private readonly IRuntimeState? _runtimeState;
+        private readonly ILogger<SlackNotificationMethod>? _logger;
 
         public SlackNotificationMethod(ILocalizedTextService textService, IRuntimeState runtimeState,
             ILogger<SlackNotificationMethod> logger, IOptionsMonitor<HealthChecksSettings> healthChecksSettings
@@ -54,9 +52,9 @@ namespace Our.Umbraco.HealthCheckSlackNotificationMethod
             _runtimeState = runtimeState;
             _logger = logger;
         }
-        public string Channel { get; set; }
-        public string Username { get; set; }
-        public string BotUserOAuthToken { get; set; }
+        public string? Channel { get; set; }
+        public string? Username { get; set; }
+        public string? BotUserOAuthToken { get; set; }
 
         public override async Task SendAsync(HealthCheckResults results)
         {
@@ -93,7 +91,7 @@ namespace Our.Umbraco.HealthCheckSlackNotificationMethod
 
         }
 
-        private SlackNotificationMessageApi GenerateNotificationMessage(HealthCheckResults results, string userName, string channel)
+        private SlackNotificationMessageApi GenerateNotificationMessage(HealthCheckResults results, string? userName, string? channel)
         {
             var notificationMessage = new SlackNotificationMessageApi();
 
@@ -103,10 +101,10 @@ namespace Our.Umbraco.HealthCheckSlackNotificationMethod
                 icon = ":white_check_mark:";
             }
 
-            var successResults = results.GetResultsForStatus(StatusResultType.Success);
-            var warnResults = results.GetResultsForStatus(StatusResultType.Warning);
-            var errorResults = results.GetResultsForStatus(StatusResultType.Error);
-            var infoResults = results.GetResultsForStatus(StatusResultType.Info);
+            var successResults = results.GetResultsForStatus(StatusResultType.Success) ?? [];
+            var warnResults = results.GetResultsForStatus(StatusResultType.Warning) ?? [];
+            var errorResults = results.GetResultsForStatus(StatusResultType.Error) ?? [];
+            var infoResults = results.GetResultsForStatus(StatusResultType.Info) ?? [];
 
             var attachments = new List<Attachment>();
 
@@ -226,7 +224,7 @@ namespace Our.Umbraco.HealthCheckSlackNotificationMethod
             });
             var slackAttachment = Newtonsoft.Json.JsonConvert.DeserializeObject<Attachment>(json);
 
-            return slackAttachment;
+            return slackAttachment!;
         }
 
         private static string RemoveSimpleHtml(string html)
@@ -239,30 +237,17 @@ namespace Our.Umbraco.HealthCheckSlackNotificationMethod
                 .Replace("</p>", "");
         }
 
-        private static UmbracoCloudEnvironment? GetUmbracoCloudEnvironment()
+        private static string? GetUmbracoCloudEnvironment()
         {
             var environmentName = Environment.GetEnvironmentVariable("UMBRACO__CLOUD__DEPLOY__ENVIRONMENTNAME");
             if (!string.IsNullOrEmpty(environmentName))
             {
-                if (environmentName.InvariantEquals("development"))
-                {
-                    return UmbracoCloudEnvironment.Development;
-                }
-                if (environmentName.InvariantEquals("staging"))
-                {
-                    return UmbracoCloudEnvironment.Staging;
-                }
-                if (environmentName.InvariantEquals("live"))
-                {
-                    return UmbracoCloudEnvironment.Live;
-                }
+                return char.ToUpperInvariant(environmentName[0]) + environmentName.Substring(1).ToLowerInvariant();
             }
 
             // this is not Umbraco Cloud
             return null;
         }
-
-        private enum UmbracoCloudEnvironment { Development, Staging, Live }
     }
 }
 
