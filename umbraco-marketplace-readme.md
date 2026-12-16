@@ -64,7 +64,7 @@ Edit `appsettings.json` to add the notification method and enable notifications.
 
 ## Contributing
 
-Contributions are welcome, see [CONTRIBUTING.md](https://github.com/CrumpledDog/Umbraco-HealthCheckSlackNotificationMethod/blob/HEAD/CONTRIBUTING.md) for the branching and release strategy and the commit convention.
+Contributions are welcome, see [CONTRIBUTING.md](https://www.crumpled-dog.com/products/health-check-slack-notification-method/blob/HEAD/CONTRIBUTING.md) for the branching and release strategy and the commit convention.
 
 ## Credits and references
 
